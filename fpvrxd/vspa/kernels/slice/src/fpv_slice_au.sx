@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MPL-2.0
+// =============================================================================
+// fpv_slice_au.sx -- stage 5 per-sample part on the AU (SPEC.md stage 5, "slice kernel").
+// One call per push of 64 video samples x[0..63] (SM16, Q15 units of dphi/pi).
+// With x[-6..-1] = the last 6 samples of the previous push and
+//   s7[n] = sum_{k=0..6} x[n-k]                        (integers, |s7| < 2^18)
+// it produces, all exactly:
+//   H bit (q, n) = 1  iff  2*s7[n] < C_q               q = 0..3, C_q odd (a half-integer threshold)
+//   cnt[q] += popcount(H(q, 0..63))                    the acquisition counts (32-bit, wrapping)
+// and stores the 64 new samples into the ring line.
+//
+// Arithmetic (truncating float32, every value below is exact):
+//   acc  = sum_k x[n-k] * 2^-10           7 ops, S0hword 2^-10 x S1 = R4, R4R5 rotated left one lane per op
+//   acc += 0.5 * (14 * 2^-10)             = (s7 + 229376) * 2^-25
+//   acc += 0.5 * K_q  (q = 0..3)          K_q = 2 * D_q * 2^-26, D_0 = -458752 - C_0, D_q = C_{q-1} - C_q,
+//                                         so acc_q = (2 s7 - C_q) * 2^-26, never zero (C_q odd); its sign
+//                                         goes to H via the wr (sign capture happens at the write-back).
+// All partial sums are multiples of 2^-26 below 2^-4: 22 significant bits, no rounding anywhere.
+// The counts: H capture without auto-increment (creg 12 = 2), so every wr lands in quadrant 0, the 64 LSBs that
+// 'add gZ, gX, H' sums (1 cycle; packs with nothing). Threshold q's wr at W+2q: st H at W+2q+2 (to its own aligned
+// 16-halfword block), add at W+2q+3 (ISS: a st sees a wr from 2 bundles on, the add from 3; at wr+2 the add still
+// saw the previous H, so the add for q runs before wr q+1 becomes visible). The
+// one-block-per-mask layout: ld/st H ignore the low 4 halfword address bits (ISS probe 2026-12-19), so quadrants
+// 1..3 of an auto-incremented capture cannot be reloaded into the LSBs.
+//
+// C prototype: void fpv_slice_sx(const uint16_t *x, uint16_t *ring_line, const uint16_t *prev_line, uint32_t *io);
+//   a0 = x (64 halfwords, vector aligned), a1 = ring line to write (aligned), a2 = previous 64 samples (aligned line;
+//   only its last 6 matter), a3 = io (3 lines): line 0 = constants (word 0 = 2^-10, word 1 = 14*2^-10,
+//   words 2..5 = K_0..K_3), line 1 = H out (words 8q, 8q+1 = lanes 0..31, 32..63 of threshold q; bit n = lane n),
+//   line 2 = counts (words 0..3 = cnt[0..3], read, incremented, written back).
+// VRA: R4 = x (rotating), R5 = previous line (rotating), R6 = 0.5 in every lane, R7 = constants, R0 = wr scratch.
+// Scalar: g3 = 0.5 pattern, g4..g7 = cnt[0..3], a4 = H store pointer (caller-saved).
+// Timing rules used (vspa2_16au ISS): rd snapshot -> op 2 bundles; op -> wr exactly
+// 4 bundles; ld -> ld.normal 3 bundles; set.VRAptr acts from the next bundle; rd sees the VRA before its own bundle
+// (so rd + rol in one bundle reads the unrotated line); the H capture happens at the wr (ISS probe 2026-12-19).
+// =============================================================================
+#define _VR (__AU_COUNT__*4)
+    .section .text
+    .global _fpv_slice_sx
+    .type   _fpv_slice_sx, @function
+    .size   _fpv_slice_sx, _fpv_slice_sx_end - _fpv_slice_sx
+
+_fpv_slice_sx:
+    mv g3, 0x40004000;
+    set.VRAincr 0, 0, 0, 0, 0;
+    ld.laddr [a0]+0; set.prec single, half_fixed, half_fixed, single, half_fixed;
+    ld.laddr [a2]+0; set.Smode S0hword, S1straight, S2zeros;
+    ld.laddr [a3]+0; set.rot R4R5l1;
+    ld.normal R4; set.VRAptr rSt, 4;                            // b4
+    ld.normal R5;                                               // b5
+    ld.normal R7; set.VRAptr rV, 6*_VR;                         // b6
+    st.laddr [a1]+0; set.VRAptr rS0, 7*_VR+0;                   // b7   x -> ring
+    fill.w [rV], g3; set.VRAptr rS1, 4*_VR;                     // b8   R6 = 0.5
+    rd S0; rd S1; rd S2; rol; set.creg 12, 0;                   // b9   x[n]; H off, sub-address reset
+    rd S1; rol; ld g4, [a3+128];                                // b10  x[n-1]; cnt0
+    rd S1; rol; rmad; ld g5, [a3+130];                          // b11  x[n-2]; op k0
+    rd S1; rol; rmac; ld g6, [a3+132];                          // b12  x[n-3]; op k1
+    rd S1; rol; rmac; ld g7, [a3+134];                          // b13  x[n-4]; op k2
+    rd S1; rol; rmac; add a4, a3, 64;                           // b14  x[n-5]; op k3; a4 = h
+    rd S1; rmac; set.VRAptr rS0, 7*_VR+2; set.VRAptr rS1, 6*_VR; // b15 x[n-6]; op k4
+    rd S0; rd S1; rmac; set.VRAptr rV, 0*_VR; set.VRAptr rS0, 7*_VR+4; // b16 14*2^-10 x 0.5; op k5
+    rd S0; rmac; set.VRAptr rS0, 7*_VR+6; set.creg 12, 2;       // b17  K0; op k6; capture on, no auto-increment
+    rmac;                                                       // b18  op offset (rd b16)
+    rd S0; rmac; set.VRAptr rS0, 7*_VR+8;                       // b19  K1; op T0 (rd b17)
+    nop;
+    rd S0; rmac; set.VRAptr rS0, 7*_VR+10;                      // b21  K2; op T1
+    nop;
+    rd S0; rmac; wr.straight;                                   // b23  K3; op T2; T0 -> H
+    set.VRAptr rSt, 0;                                          // b24
+    rmac; wr.straight; st [a4]+16, H;                           // b25  op T3; T1 -> H; H(T0) -> h[0..1] (a st sees
+                                                                //      the H from before its own bundle's wr)
+    add g4, g4, H;                                              // b26  cnt0 += popcount(T0): an add sees a wr 3
+                                                                //      bundles later; 'add g, g, H' packs with nothing
+    wr.straight; st [a4]+16, H;                                 // b27  T2 -> H; T1 -> h[8..9]
+    add g5, g5, H;                                              // b28
+    wr.straight; st [a4]+16, H;                                 // b29  T3 -> H; T2 -> h[16..17]
+    add g6, g6, H;                                              // b30
+    st [a4]+16, H;                                              // b31  T3 -> h[24..25]
+    add g7, g7, H;                                              // b32
+    st [a3+128], g4;
+    st [a3+130], g5;
+    st [a3+132], g6;
+    st [a3+134], g7;
+    set.creg 12, 0;
+    rts;
+    nop;
+    nop;
+_fpv_slice_sx_end:

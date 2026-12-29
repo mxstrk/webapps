@@ -27,7 +27,14 @@ struct http_req {
 
 struct http_resp {
 	int code = 0;         // 0 -> 404 {"error":"not found"} (the historical envelope)
-	std::string body;     // JSON
+	std::string body;     // JSON (binary-safe: sent with its size())
+	// Optional, backwards compatible (default member initializers keep {code, body}
+	// aggregate inits free of -Wmissing-field-initializers):
+	// content_type: empty = "application/json"; e.g. "image/jpeg" for a binary body.
+	// extra_headers: raw header lines, each terminated by "\r\n" (e.g. "X-Frame-Seq: 12\r\n").
+	// code 204 is sent with an empty body (any other empty body is still the 404 envelope).
+	std::string content_type = std::string();
+	std::string extra_headers = std::string();
 };
 
 struct endpoint_desc {

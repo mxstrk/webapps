@@ -6,3 +6,16 @@ clockgend/clockgend
 iod/iod
 lorad/lorad
 vrtd/vrtd
+fpvrxd/fpvrxd
+fpvrxd/.objlist
+fpvrxd/tools/loop_test
+fpvrxd/tools/ring_sim
+fpvrxd/vspa/model/build/
+fpvrxd/vspa/board/build/
+fpvrxd/vspa/helper/*.ko
+fpvrxd/vspa/helper/*.mod
+fpvrxd/vspa/helper/*.mod.c
+fpvrxd/vspa/helper/*.symvers
+fpvrxd/vspa/helper/modules.order
+fpvrxd/vspa/helper/.*.cmd
+__pycache__/

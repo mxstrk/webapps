@@ -136,15 +136,18 @@ void httpd::loop() {
 				resp = handler_(r);
 			}
 		}
-		if(resp.code == 0 || resp.body.empty()) {
+		if(resp.code == 0 || (resp.body.empty() && resp.code != 204)) {
 			resp = { 404, "{\"error\":\"not found\"}" };   // the historical fleet envelope
 		}
-		char hdr[256];
-		snprintf(hdr, sizeof(hdr),
-		         "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n"
-		         "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-		         resp.code, resp.code == 200 ? "OK" : "ERR", resp.body.size());
-		if(send_all(fd, hdr, strlen(hdr))) {
+		const char *ctype = resp.content_type.empty() ? "application/json" : resp.content_type.c_str();
+		const char *reason = resp.code == 200 ? "OK" : resp.code == 204 ? "No Content" : "ERR";
+		std::string hdr(512 + resp.extra_headers.size(), '\0');
+		int hn = snprintf(&hdr[0], hdr.size(),
+		                  "HTTP/1.1 %d %s\r\nContent-Type: %.120s\r\nContent-Length: %zu\r\n"
+		                  "Cache-Control: no-store\r\n%sConnection: close\r\n\r\n",
+		                  resp.code, reason, ctype, resp.body.size(), resp.extra_headers.c_str());
+		hdr.resize(hn > 0 && (size_t)hn < hdr.size() ? (size_t)hn : 0);
+		if(send_all(fd, hdr.data(), hdr.size())) {
 			send_all(fd, resp.body.data(), resp.body.size());
 		}
 		close(fd);

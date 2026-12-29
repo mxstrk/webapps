@@ -1,0 +1,9 @@
+{ "id": "fpv", "title": "FPV video",
+  "desc": "Analog FPV video receiver (PAL, FM) at 2.4 GHz, running on the LA9310 VSPA: live colour picture. RX on card 1, antenna on SMA A. test_card = on also transmits the built-in test picture from card 0 (about -4 dBm, 60 s per start) if the board TX policy allows it.",
+  "unit": "rfnm-fpv", "radio": "rx", "settle_s": 5, "idle_stop_s": 180,
+  "api": { "port": 7696, "version": 1 },
+  "config": [ { "key": "channel", "env": "FPV_FC", "restart": true, "choices": ["2442e6", "2412e6", "2437e6", "2462e6"] },
+              { "key": "test_card", "env": "FPV_TEST_CARD", "restart": true, "choices": ["off", "on"] } ],
+  "data": [ { "kind": "jpeg", "proto": "http", "port": 7696, "dir": "out", "path": "/api/app/fpv/frame.jpg", "desc": "latest decoded frame (JPEG, poll; X-Frame-Seq header)" },
+            { "kind": "fpv-json", "proto": "http", "port": 7696, "dir": "out", "path": "/api/app/fpv/status", "desc": "receiver state, lock, sync levels, frame/drop counters (JSON, poll)" } ],
+  "gui": { "panel": "fpv", "order": 46 } }

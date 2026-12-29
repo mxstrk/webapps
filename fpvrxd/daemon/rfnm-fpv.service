@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# RFNM analog FPV video receiver (fpvrxd). Managed by appd (single-owner radio lease, radio:"rx"):
+# started, never enabled. Receives on the LA9310 VSPA (own image, stock image back on stop). RX-only
+# unless the app setting test_card is on AND /rfnm/board.conf has TX_ALLOWED=1; then 60 s per start.
+[Unit]
+Description=RFNM analog FPV video receiver (fpvrxd)
+After=network.target
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+Environment=FPV_FC=2442e6 FPV_TEST_CARD=off FPV_ARGS=
+EnvironmentFile=-/rfnm/apps/fpv/app.conf
+EnvironmentFile=-/rfnm/apps/fpv/fpv.conf
+ExecStart=/rfnm/apps/fpv/fpvrxd --vspa --port 7696 $FPV_ARGS
+Restart=on-failure
+RestartSec=10
+# --vspa mode: SIGTERM goes to the daemon only, which puts the stock VSPA image back before it exits. ExecStopPost
+# repeats that after a crash or a kill -9; it is a no-op when nothing is loaded (and without --vspa).
+KillMode=mixed
+KillSignal=SIGTERM
+ExecStopPost=-/bin/sh -c 'test ! -x /rfnm/apps/fpv/vspa/fpv_vspa.sh || exec /rfnm/apps/fpv/vspa/fpv_vspa.sh down'
+TimeoutStopSec=90
