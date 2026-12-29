@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MPL-2.0
+// =============================================================================
+// hdz_qam16_au.sx -- 16QAM hard decisions of 1024 equalised cells on the AU, bits via H sign capture.
+//
+// void hdz_qam16_sx(const uint32_t *z, uint32_t *bits, uint32_t t2);
+//   a0 = z: 32 lines of 32 complex SM16 (low = I), vector aligned
+//   a1 = bits: 16 x 8 words out
+//   g0 = t2: the threshold T (2/sqrt(10) of the unit cell, SM16) in both halves
+//
+// SPEC.md §4: b0 = Re < 0, b1 = Im < 0, b2 = |Re| > T, b3 = |Im| > T. With fixed modes
+// S0 = chs(abs(.)), S1 straight, S2 straight, AU single, V half_fixed, two ops per line:
+//   op1: S0 -> R5 (zeros), S1 -> R6, S2 -> z      V = -0 * x + z            sign = b0 / b1 (lane 2c / 2c+1)
+//   op2: S0 -> z, S1 -> R6 = 1 - 2^-15, S2 -> R7 = T   V = T - |z| (1 - 2^-15)   sign = b2 / b3
+// op2 is exact: |z| > T (integers in 2^-15) <=> T - |z|(1 - 2^-15) < 0 for T < 1; |z| = T gives +.
+// Per iteration 2 lines (64 cells) -> 4 wr -> the 4 quadrants of H -> one `st h` (8 words):
+//   w0,w1 = op1 L0, w2,w3 = op1 L1, w4,w5 = op2 L0, w6,w7 = op2 L1; lane n -> bit n%32 of word n/32.
+// VRA: R0/R1 = z lines, R2 = wr scratch, R5 = 0, R6 = 1 - 2^-15, R7 = T.
+// Timing rules (ISS): rd -> op 2 bundles; op -> wr exactly 4; ld.laddr -> ld.normal 3;
+// set.VRAptr acts from the next bundle; rd sees the VRA before its own bundle; H capture at the wr.
+// =============================================================================
+#define _VR (__AU_COUNT__*4)
+    .section .text
+    .global _hdz_qam16_sx
+    .type   _hdz_qam16_sx, @function
+    .size   _hdz_qam16_sx, _hdz_qam16_sx_end - _hdz_qam16_sx
+
+_hdz_qam16_sx:
+    set.VRAincr 0, 0, 0, 0, 0;
+    mv g1, 0x7FFF7FFF;
+    mv g2, 0;
+    set.prec half_fixed, half_fixed, half_fixed, single, half_fixed;
+    set.Smode S0chs, S0abs, S1straight, S2straight;
+    set.VRAptr rV, 5*_VR;
+    fill.w [rV], g2;                                            // R5 = 0
+    set.VRAptr rV, 6*_VR;
+    fill.w [rV], g1;                                            // R6 = 1 - 2^-15
+    set.VRAptr rV, 7*_VR;
+    fill.w [rV], g0;                                            // R7 = T
+    set.VRAptr rV, 2*_VR;
+    set.loop 16, 18;
+    nop;
+    ld.laddr [a0]+1; set.creg 12, 0;                    loop_begin  // b0  L0; H off, sub-address reset
+    ld.laddr [a0]+1; set.VRAptr rS0, 5*_VR;                    // b1  L1
+    set.creg 12, 6; set.VRAptr rS1, 6*_VR;                      // b2  capture on, auto-increment
+    ld.normal R0; set.VRAptr rS2, 0*_VR;                        // b3
+    ld.normal R1; rd S0; rd S1; rd S2; set.VRAptr rS2, 1*_VR;  // b4  op1 L0
+    rd S0; rd S1; rd S2; set.VRAptr rS0, 0*_VR; set.VRAptr rS2, 7*_VR;  // b5  op1 L1
+    rmad; rd S0; rd S1; rd S2; set.VRAptr rS0, 1*_VR;          // b6  op2 L0
+    rmad; rd S0; rd S1; rd S2;                                  // b7  op2 L1
+    rmad;                                                       // b8
+    rmad;                                                       // b9
+    wr.straight;                                                // b10 -> H q0
+    wr.straight;                                                // b11 -> q1
+    wr.straight;                                                // b12 -> q2
+    wr.straight;                                                // b13 -> q3
+    nop;                                                        // b14
+    nop;                                                        // b15
+    st [a1]+0, h;                                               // b16
+    add a1, a1, 16;                                     loop_end    // b17
+    set.creg 12, 0;
+    rts;
+    nop;
+    nop;
+_hdz_qam16_sx_end:

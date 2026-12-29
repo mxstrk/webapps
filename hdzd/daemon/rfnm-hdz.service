@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+# RFNM HDZ-B digital FPV receiver (hdzd.py). Managed by appd (single-owner radio lease): started, never enabled.
+# Runs vspa/hdz_run.sh, which loads the VSPA image, transmits the test picture from card 0 and puts the stock image back.
+[Unit]
+Description=RFNM HDZ-B digital FPV receiver (hdzd)
+After=network.target
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+Environment=HDZ_FC=2442e6 HDZ_TEST_CARD=off
+EnvironmentFile=-/rfnm/apps/hdz/app.conf
+ExecStart=/usr/bin/python3 /rfnm/apps/hdz/hdzd.py --port 7697
+Restart=on-failure
+RestartSec=10
+# SIGTERM goes to the daemon only: it ends hdz_run.sh, which restores the board. ExecStopPost repeats the restore
+# after a crash or kill -9 (no-op when the helper module is not loaded).
+KillMode=mixed
+KillSignal=SIGTERM
+ExecStopPost=-/bin/sh /rfnm/apps/hdz/vspa/hdz_run.sh restore
+TimeoutStopSec=90

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// =============================================================================
+// bitrev.sx -- 1024-point bit reversal of 32-bit words, out of place.
+//
+//   void hdz_bitrev1024(uint32_t *dst, const uint32_t *src);
+//
+//   a0 = dst: 1024 words, aligned to 2048 halfwords (the bit-reversal address
+//        generator reverses address bits [10:1], see ISA 02, Table 5)
+//   a1 = src: 1024 words, DMEM-line aligned
+//
+// dst[bitrev10(i)] = src[i]. One word per cycle: each source line is loaded
+// into R0 and its 32 words are scattered with st.w.br (stores element 0 of
+// R[rSt]) while the R0:R1 chain rotates right by one word in the same
+// instruction -- the vector-copy pattern of _veccpy32 (DFE_Ref vspa-sdk
+// vcpu.sx) with the bit-reversed store. The next line is loaded during the
+// inner loop.
+// =============================================================================
+
+#define NLINES  32
+#define NWORDS  32
+
+    .section    .text, "ax", %progbits
+    .global     _hdz_bitrev1024
+    .type       _hdz_bitrev1024, %function
+    .size       _hdz_bitrev1024, _hdz_bitrev1024_end - _hdz_bitrev1024
+
+_hdz_bitrev1024:
+    set.br      a0, 5                                   // 5 = fft1024 (0 = fft32)
+    mv          a2, 2                                   // one word = 2 halfwords
+    add         a0, a0, 2                               // a br access uses the address of the
+                                                        // previous one: step once after set.br
+    ld.laddr    [a1]+1                                  // first source line
+    clr.VRA                                             // rSt = R0
+    set.loop    NLINES, 7
+    set.rot     R0R1r2                                  // rotate right by 32 bits
+    ld.normal   R0;                             loop_begin
+    set.loop    NWORDS, 1
+    ld.laddr    [a1]+1                                  // next source line
+    st.w.br     [a0]+a2; ror;                   loop_begin; loop_end
+    nop
+    nop
+    nop;                                        loop_end
+    rts
+    fnop
+    fnop
+_hdz_bitrev1024_end:

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MPL-2.0
+// =============================================================================
+// hdz_perm.sx -- bit-reversed word scatters for the comb gains (pattern of hdz_bitrev1024.sx / GNSS bitrev.sx:
+// st.w.br stores element 0 of R[rSt] while the R0:R1 chain rotates right by one word).
+//
+//   void hdz_br128(uint32_t *dst, const uint32_t *src);
+//     dst[bitrev7(i)] = src[i], i = 0..127. dst aligned to 256 halfwords, src line aligned.
+//
+//   void hdz_perm32(uint32_t *dst, uint32_t *tmp, const uint32_t *src, uint32_t pre);
+//     N[q] = src[bitrev5(q)] (into tmp, one line), then dst[bitrev5(q)] = N[(q + pre) mod 32].
+//     pre = 1: the comb gain of m+1 at the position of m (m = 3 mod 4 line, "gn" line 3);
+//     pre = 31: m-1 (m = 0 mod 4 line, "gp" line 0). dst, tmp, src line aligned.
+// set.br takes the size as a number (0 = 32 ... 5 = 1024) and the first br access uses the address of the
+// previous one: step the pointer once after set.br.
+// =============================================================================
+    .section    .text, "ax", %progbits
+    .global     _hdz_br128
+    .type       _hdz_br128, %function
+    .size       _hdz_br128, _hdz_br128_end - _hdz_br128
+_hdz_br128:
+    set.br      a0, 2
+    mv          a2, 2
+    add         a0, a0, 2
+    ld.laddr    [a1]+1
+    clr.VRA
+    set.loop    4, 7
+    set.rot     R0R1r2
+    ld.normal   R0;                             loop_begin
+    set.loop    32, 1
+    ld.laddr    [a1]+1
+    st.w.br     [a0]+a2; ror;                   loop_begin; loop_end
+    nop
+    nop
+    nop;                                        loop_end
+    rts
+    fnop
+    fnop
+_hdz_br128_end:
+
+    .global     _hdz_perm32
+    .type       _hdz_perm32, %function
+    .size       _hdz_perm32, _hdz_perm32_end - _hdz_perm32
+_hdz_perm32:
+    // a0 dst, a1 tmp, a2 src, g0 pre. A loop start needs one bundle after its set.loop (ISS).
+    mv          a4, a1
+    set.br      a1, 0
+    mv          a3, 2
+    add         a1, a1, 2
+    ld.laddr    [a2]+0
+    clr.VRA
+    set.rot     R0R1r2
+    set.loop    32, 1
+    ld.normal   R0
+    st.w.br     [a1]+a3; ror;                   loop_begin; loop_end
+    nop
+    nop
+    nop
+    ld.laddr    [a4]+0
+    nop
+    nop
+    set.loop    g0, 1
+    ld.normal   R0
+    ld.normal   R1
+    ror;                                        loop_begin; loop_end
+    set.br      a0, 0
+    add         a0, a0, 2
+    set.loop    32, 1
+    nop
+    st.w.br     [a0]+a3; ror;                   loop_begin; loop_end
+    rts
+    fnop
+    fnop
+_hdz_perm32_end:

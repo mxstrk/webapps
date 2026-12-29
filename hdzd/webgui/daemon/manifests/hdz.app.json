@@ -1,0 +1,9 @@
+{ "id": "hdz", "title": "HDZ-B video",
+  "desc": "Digital FPV link HDZ-B (own OFDM waveform, not compatible with HDZero hardware) on the LA9310 VSPA: live picture. The signal is our own test picture, sent from card 0 (about -4 dBm, SMA A) and received over the air on card 1 (SMA A). Needs test_card = on and TX_ALLOWED=1 in board.conf; stops by itself after 5 minutes.",
+  "unit": "rfnm-hdz", "radio": "rx", "settle_s": 5, "idle_stop_s": 180,
+  "api": { "port": 7697, "version": 1 },
+  "config": [ { "key": "channel", "env": "HDZ_FC", "restart": true, "choices": ["2442e6", "2414e6"] },
+              { "key": "test_card", "env": "HDZ_TEST_CARD", "restart": true, "choices": ["off", "on"] } ],
+  "data": [ { "kind": "jpeg", "proto": "http", "port": 7697, "dir": "out", "path": "/api/app/hdz/frame.jpg", "desc": "latest decoded frame (JPEG, poll; X-Frame-Seq header)" },
+            { "kind": "hdz-json", "proto": "http", "port": 7697, "dir": "out", "path": "/api/app/hdz/status", "desc": "receiver state, frame lock, frame counters (JSON, poll)" } ],
+  "gui": { "panel": "hdz", "order": 47 } }
